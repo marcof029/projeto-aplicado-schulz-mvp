@@ -1,0 +1,12 @@
+RESULTADO DE CALIBRACAO - 703.1208-20260813-0005
+Equipamento: 703.1208 - Dispositivo de controle
+Tecnico: José Alcides Rosa Junior | Setor solicitante: Usinagem I | MMC: 500011
+Data da medicao: 2026-08-13 16:40:10
+
+62P_DIAMETRO_1                   faixa [6.065 ; 6.085]  obtido 6.079  desvio +0.004  erro 0.004  -> APROVADO
+62P_DIAMETRO_2                   faixa [6.065 ; 6.085]  obtido 6.078  desvio +0.003  erro 0.003  -> APROVADO
+PLANICIDADE_REF                  faixa [0.000 ; 0.050]  obtido 0.002  desvio +0.002  erro 0.002  -> APROVADO
+62P_POSICAO_1_SIMULADO           faixa [-0.050 ; 0.050]  obtido 0.013  desvio +0.013  erro 0.013  -> APROVADO
+62P_DIAMETRO_3_SIMULADO          faixa [6.065 ; 6.085]  obtido 6.095  desvio +0.020  erro 0.020  -> REPROVADO
+
+PARECER FINAL DO INSTRUMENTO: REPROVADO

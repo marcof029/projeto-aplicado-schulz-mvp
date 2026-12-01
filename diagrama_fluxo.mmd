@@ -1,0 +1,9 @@
+flowchart TD
+    A["Planilha do Calypso<br/>(.xlsx, aba Report)"] --> B["Leitura e saneamento<br/>ETL-01 a 15"]
+    B -->|"dados inválidos ou<br/>rodadas incoerentes"| X["Importação rejeitada<br/>(nada é gravado)"]
+    B --> C["Importação atômica<br/>TecnicoDAO, EquipamentoDAO,<br/>MedicaoDAO"]
+    C --> D[("SQLite<br/>tecnico, equipamento, medicao")]
+    D --> E["Consulta JOIN<br/>faixa, desvio, erro, status"]
+    E --> F["Certificado em PDF<br/>e resultado em TXT"]
+    F --> G["Parecer final:<br/>APROVADO ou REPROVADO"]
+    U["Técnico: interface ou terminal"] --> A

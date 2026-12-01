@@ -1,0 +1,46 @@
+test_cli_codigos_de_saida (09_testes_gerador.TestCLI.test_cli_codigos_de_saida) ... Arquivo: ok.xlsx | Equipamento: 703.1208 | Técnico: José Alcides Rosa Junior | MMC: 500011 | Setor: Usinagem I
+
+  62P_DIAMETRO_1                 [6.065 ; 6.085]  obtido 6.079  desvio +0.004  -> APROVADO
+  62P_DIAMETRO_2                 [6.065 ; 6.085]  obtido 6.078  desvio +0.003  -> APROVADO
+  PLANICIDADE_REF                [0.000 ; 0.050]  obtido 0.002  desvio +0.002  -> APROVADO
+  62P_POSICAO_1_SIMULADO         [-0.050 ; 0.050]  obtido 0.013  desvio +0.013  -> APROVADO
+
+PARECER FINAL: APROVADO
+PDF: /tmp/tmpyf3yeqgj/o/certificado_703.1208-20260813-0001.pdf
+TXT: /tmp/tmpyf3yeqgj/o/certificado_703.1208-20260813-0001.txt
+
+Avisos:
+  - Equipamento 703.1208 não estava cadastrado: criado com nome padrão.
+ERRO: Medição já importada (62P_DIAMETRO_1 em 2026-08-13 16:16:26); importação rejeitada para evitar duplicidade.
+ERRO: informe o setor solicitante com --setor "Nome do setor".
+  1 | 703.1208 | José Alcides Rosa Junior | MMC 500011 | 62P_DIAMETRO_1               | obtido 6.0786795 | APROVADO | 2026-08-13 16:16:26
+  2 | 703.1208 | José Alcides Rosa Junior | MMC 500011 | 62P_DIAMETRO_2               | obtido 6.0780814 | APROVADO | 2026-08-13 16:16:26
+  3 | 703.1208 | José Alcides Rosa Junior | MMC 500011 | PLANICIDADE_REF              | obtido 0.0022170 | APROVADO | 2026-08-13 16:16:26
+  4 | 703.1208 | José Alcides Rosa Junior | MMC 500011 | 62P_POSICAO_1_SIMULADO       | obtido 0.0130000 | APROVADO | 2026-08-13 16:16:26
+4 medição(ões) no banco.
+ok
+test_aprovado_gera_pdf_txt_e_grava (09_testes_gerador.TestFluxoCompleto.test_aprovado_gera_pdf_txt_e_grava) ... ok
+test_atomicidade_falha_no_meio_nao_grava_nada (09_testes_gerador.TestFluxoCompleto.test_atomicidade_falha_no_meio_nao_grava_nada) ... ok
+test_duas_planilhas_no_mesmo_banco (09_testes_gerador.TestFluxoCompleto.test_duas_planilhas_no_mesmo_banco) ... ok
+test_mmc_divergente_exige_confirmacao (09_testes_gerador.TestFluxoCompleto.test_mmc_divergente_exige_confirmacao) ... ok
+test_mmc_igual_com_ponto_nao_diverge (09_testes_gerador.TestFluxoCompleto.test_mmc_igual_com_ponto_nao_diverge) ... ok
+test_planicidade_usa_faixa_assimetrica (09_testes_gerador.TestFluxoCompleto.test_planicidade_usa_faixa_assimetrica) ... ok
+test_reimportar_mesmo_arquivo_e_rejeitado_e_nada_e_gravado_a_mais (09_testes_gerador.TestFluxoCompleto.test_reimportar_mesmo_arquivo_e_rejeitado_e_nada_e_gravado_a_mais) ... ok
+test_reprovado_quando_um_parametro_falha (09_testes_gerador.TestFluxoCompleto.test_reprovado_quando_um_parametro_falha) ... ok
+test_setor_obrigatorio (09_testes_gerador.TestFluxoCompleto.test_setor_obrigatorio) ... ok
+test_arquivo_inexistente_e_formato (09_testes_gerador.TestLeitura.test_arquivo_inexistente_e_formato) ... ok
+test_cabecalho_e_normalizacoes (09_testes_gerador.TestLeitura.test_cabecalho_e_normalizacoes) ... ok
+test_campo_obrigatorio_ausente (09_testes_gerador.TestLeitura.test_campo_obrigatorio_ausente) ... ok
+test_divergencia_de_deviation_gera_aviso (09_testes_gerador.TestLeitura.test_divergencia_de_deviation_gera_aviso) ... ok
+test_planilha_que_nao_e_calypso (09_testes_gerador.TestLeitura.test_planilha_que_nao_e_calypso) ... ok
+test_rodadas_diferentes_sao_rejeitadas (09_testes_gerador.TestLeitura.test_rodadas_diferentes_sao_rejeitadas) ... ok
+test_saneamento_de_dados_sujos (09_testes_gerador.TestPlanilhaInconsistente.test_saneamento_de_dados_sujos) ... ok
+test_chave_texto (09_testes_gerador.TestUtilitarios.test_chave_texto) ... ok
+test_data_formatos_e_invalidas (09_testes_gerador.TestUtilitarios.test_data_formatos_e_invalidas) ... ok
+test_data_serial_excel (09_testes_gerador.TestUtilitarios.test_data_serial_excel) ... ok
+test_placeholders_e_erros_de_formula (09_testes_gerador.TestUtilitarios.test_placeholders_e_erros_de_formula) ... ok
+
+----------------------------------------------------------------------
+Ran 21 tests in 0.305s
+
+OK

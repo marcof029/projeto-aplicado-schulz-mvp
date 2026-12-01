@@ -1,0 +1,36 @@
+$ python 07_gerador_certificado.py exemplos/exemplo_Registro_MMC_aprovado.xlsx --setor "Usinagem I" --mmc 500011
+Arquivo: exemplo_Registro_MMC_aprovado.xlsx | Equipamento: 703.1208 | Técnico: José Alcides Rosa Junior | MMC: 500011 | Setor: Usinagem I
+
+  62P_DIAMETRO_1                 [6.065 ; 6.085]  obtido 6.079  desvio +0.004  -> APROVADO
+  62P_DIAMETRO_2                 [6.065 ; 6.085]  obtido 6.078  desvio +0.003  -> APROVADO
+  PLANICIDADE_REF                [0.000 ; 0.050]  obtido 0.002  desvio +0.002  -> APROVADO
+  62P_POSICAO_1_SIMULADO         [-0.050 ; 0.050]  obtido 0.013  desvio +0.013  -> APROVADO
+
+PARECER FINAL: APROVADO
+PDF: certificado_703.1208-20260813-0001.pdf
+TXT: certificado_703.1208-20260813-0001.txt
+
+Avisos:
+  - Equipamento 703.1208 não estava cadastrado: criado com nome padrão.
+
+$ (mesmo arquivo de novo -> rejeitado por duplicidade)
+ERRO: Medição já importada (62P_DIAMETRO_1 em 2026-08-13 16:16:26); importação rejeitada para evitar duplicidade.
+
+$ ... exemplo_Registro_MMC_reprovado.xlsx --mmc 500008 (MMC divergente)
+ERRO: A MMC do arquivo (500011) difere da informada (500008). Confirme explicitamente para prosseguir.
+
+$ ... exemplo_Registro_MMC_reprovado.xlsx --setor "Usinagem I" --mmc 500008 --confirmar-mmc
+Arquivo: exemplo_Registro_MMC_reprovado.xlsx | Equipamento: 703.1208 | Técnico: José Alcides Rosa Junior | MMC: 500011 | Setor: Usinagem I
+
+  62P_DIAMETRO_1                 [6.065 ; 6.085]  obtido 6.079  desvio +0.004  -> APROVADO
+  62P_DIAMETRO_2                 [6.065 ; 6.085]  obtido 6.078  desvio +0.003  -> APROVADO
+  PLANICIDADE_REF                [0.000 ; 0.050]  obtido 0.002  desvio +0.002  -> APROVADO
+  62P_POSICAO_1_SIMULADO         [-0.050 ; 0.050]  obtido 0.013  desvio +0.013  -> APROVADO
+  62P_DIAMETRO_3_SIMULADO        [6.065 ; 6.085]  obtido 6.095  desvio +0.020  -> REPROVADO
+
+PARECER FINAL: REPROVADO
+PDF: certificado_703.1208-20260813-0005.pdf
+TXT: certificado_703.1208-20260813-0005.txt
+
+Avisos:
+  - MMC do arquivo (500011) difere da informada (500008); divergência confirmada.

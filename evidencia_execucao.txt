@@ -1,0 +1,62 @@
+Python 3.15.0
+Exemplos criados:
+  C:\Users\makot\Downloads\Desafio_4_codigo_GitHub\exemplo_Registro_MMC_aprovado.xlsx
+  C:\Users\makot\Downloads\Desafio_4_codigo_GitHub\exemplo_Registro_MMC_reprovado.xlsx
+  C:\Users\makot\Downloads\Desafio_4_codigo_GitHub\exemplo_Registro_MMC_inconsistente.xlsx
+ 
+=== exemplo_Registro_MMC_inconsistente.xlsx === 
+Arquivo: exemplo_Registro_MMC_inconsistente.xlsx | Equipamento: 703.1208 | Técnico: José Alcides Rosa Junior | MMC: 500011 | Setor: Usinagem I
+
+  62P_DIAMETRO_1                 [6.065 ; 6.085]  obtido 6.079  desvio +0.004  -> APROVADO
+  62P_DIAMETRO_2                 [6.065 ; 6.085]  obtido 6.078  desvio +0.003  -> APROVADO
+  PLANICIDADE_REF                [0.000 ; 0.050]  obtido 0.002  desvio +0.002  -> APROVADO
+  62P_POSICAO_1_SIMULADO         [-0.050 ; 0.050]  obtido 0.013  desvio +0.013  -> APROVADO
+
+PARECER FINAL: APROVADO
+PDF: C:\Users\makot\Downloads\Desafio_4_codigo_GitHub\certificados\certificado_703.1208-20261201-0001.pdf
+TXT: C:\Users\makot\Downloads\Desafio_4_codigo_GitHub\certificados\certificado_703.1208-20261201-0001.txt
+
+Avisos:
+  - Data da medição ausente ou inválida; será usada a data/hora da importação.
+  - Equipamento 703.1208 não estava cadastrado: criado com nome padrão.
+ 
+=== exemplo_Registro_MMC_aprovado.xlsx === 
+Arquivo: exemplo_Registro_MMC_aprovado.xlsx | Equipamento: 703.1208 | Técnico: José Alcides Rosa Junior | MMC: 500011 | Setor: Usinagem I
+
+  62P_DIAMETRO_1                 [6.065 ; 6.085]  obtido 6.079  desvio +0.004  -> APROVADO
+  62P_DIAMETRO_2                 [6.065 ; 6.085]  obtido 6.078  desvio +0.003  -> APROVADO
+  PLANICIDADE_REF                [0.000 ; 0.050]  obtido 0.002  desvio +0.002  -> APROVADO
+  62P_POSICAO_1_SIMULADO         [-0.050 ; 0.050]  obtido 0.013  desvio +0.013  -> APROVADO
+
+PARECER FINAL: APROVADO
+PDF: C:\Users\makot\Downloads\Desafio_4_codigo_GitHub\certificados\certificado_703.1208-20260813-0005.pdf
+TXT: C:\Users\makot\Downloads\Desafio_4_codigo_GitHub\certificados\certificado_703.1208-20260813-0005.txt
+ 
+=== exemplo_Registro_MMC_reprovado.xlsx === 
+Arquivo: exemplo_Registro_MMC_reprovado.xlsx | Equipamento: 703.1208 | Técnico: José Alcides Rosa Junior | MMC: 500011 | Setor: Usinagem I
+
+  62P_DIAMETRO_1                 [6.065 ; 6.085]  obtido 6.079  desvio +0.004  -> APROVADO
+  62P_DIAMETRO_2                 [6.065 ; 6.085]  obtido 6.078  desvio +0.003  -> APROVADO
+  PLANICIDADE_REF                [0.000 ; 0.050]  obtido 0.002  desvio +0.002  -> APROVADO
+  62P_POSICAO_1_SIMULADO         [-0.050 ; 0.050]  obtido 0.013  desvio +0.013  -> APROVADO
+  62P_DIAMETRO_3_SIMULADO        [6.065 ; 6.085]  obtido 6.095  desvio +0.020  -> REPROVADO
+
+PARECER FINAL: REPROVADO
+PDF: C:\Users\makot\Downloads\Desafio_4_codigo_GitHub\certificados\certificado_703.1208-20260813-0009.pdf
+TXT: C:\Users\makot\Downloads\Desafio_4_codigo_GitHub\certificados\certificado_703.1208-20260813-0009.txt
+ 
+=== Medicoes gravadas no SQLite === 
+  5 | 703.1208 | José Alcides Rosa Junior | MMC 500011 | 62P_DIAMETRO_1               | obtido 6.0786795 | APROVADO | 2026-08-13 16:16:26
+  6 | 703.1208 | José Alcides Rosa Junior | MMC 500011 | 62P_DIAMETRO_2               | obtido 6.0780814 | APROVADO | 2026-08-13 16:16:26
+  7 | 703.1208 | José Alcides Rosa Junior | MMC 500011 | PLANICIDADE_REF              | obtido 0.0022170 | APROVADO | 2026-08-13 16:16:26
+  8 | 703.1208 | José Alcides Rosa Junior | MMC 500011 | 62P_POSICAO_1_SIMULADO       | obtido 0.0130000 | APROVADO | 2026-08-13 16:16:26
+  9 | 703.1208 | José Alcides Rosa Junior | MMC 500011 | 62P_DIAMETRO_1               | obtido 6.0786795 | APROVADO | 2026-08-13 16:40:10
+ 10 | 703.1208 | José Alcides Rosa Junior | MMC 500011 | 62P_DIAMETRO_2               | obtido 6.0780814 | APROVADO | 2026-08-13 16:40:10
+ 11 | 703.1208 | José Alcides Rosa Junior | MMC 500011 | PLANICIDADE_REF              | obtido 0.0022170 | APROVADO | 2026-08-13 16:40:10
+ 12 | 703.1208 | José Alcides Rosa Junior | MMC 500011 | 62P_POSICAO_1_SIMULADO       | obtido 0.0130000 | APROVADO | 2026-08-13 16:40:10
+ 13 | 703.1208 | José Alcides Rosa Junior | MMC 500011 | 62P_DIAMETRO_3_SIMULADO      | obtido 6.0952000 | REPROVADO | 2026-08-13 16:40:10
+  1 | 703.1208 | José Alcides Rosa Junior | MMC 500011 | 62P_DIAMETRO_1               | obtido 6.0786795 | APROVADO | 2026-12-01 02:25:59
+  2 | 703.1208 | José Alcides Rosa Junior | MMC 500011 | 62P_DIAMETRO_2               | obtido 6.0780814 | APROVADO | 2026-12-01 02:25:59
+  3 | 703.1208 | José Alcides Rosa Junior | MMC 500011 | PLANICIDADE_REF              | obtido 0.0022170 | APROVADO | 2026-12-01 02:25:59
+  4 | 703.1208 | José Alcides Rosa Junior | MMC 500011 | 62P_POSICAO_1_SIMULADO       | obtido 0.0130000 | APROVADO | 2026-12-01 02:25:59
+13 medição(ões) no banco.
