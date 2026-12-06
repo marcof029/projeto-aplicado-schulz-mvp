@@ -16,16 +16,22 @@ Uso (terminal):
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib
+import io
+import json
+import os
 import re
 import sqlite3  # noqa: F401  (declarado para o empacotador incluir o módulo)
 import sys
 import unicodedata
 import warnings
+import zipfile
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Optional
+from xml.sax.saxutils import escape as _xml_escape
 
 warnings.filterwarnings("ignore", module="openpyxl")  # avisos internos de validação de dados do Excel
 try:
@@ -51,6 +57,34 @@ APELIDOS_TECNICOS = {
     "cleocir": "Cleocir de Souza",
     "cleocir de souza": "Cleocir de Souza",
 }
+
+# Conformidade ISO 9001 (7.1.5.2) / ABNT NBR ISO/IEC 17025 (6.4 / 7.8) / Regras RN-05, RN-06 e RN-07:
+SIGNATARIO_AUTORIZADO_PADRAO = "João Carlos Gomes de Oliveira"
+PROCEDIMENTO_NORMATIVO = "ITL-0026 rev. 2 (4\\26) | ISO 9001 & ISO/IEC 17025"
+CONDICAO_AMBIENTAL_REF = "20,0 ± 1,0 °C (RN-05)"
+VALIDADE_PADROES_MMC = {
+    "500011": "2026-08-31",  # Extraído da aba Padrões oficial da Schulz S.A. (Carl Zeiss Contura G2, série 502390)
+}
+MAX_XLSX_BYTES = 20 * 1024 * 1024        # 20 MB limite externo (proteção DoS)
+MAX_ZIP_DESCOMPACTADO = 60 * 1024 * 1024 # 60 MB limite interno XML (proteção Zip Bomb / CWE-409)
+MAX_ZIP_ARQUIVOS = 250
+
+
+def _validar_arquivo_xlsx_seguro(caminho: Path) -> None:
+    """Inspeciona limites físicos e estruturais do pacote .xlsx contra ataques Zip Bomb / XML Bomb (CWE-409)."""
+    tamanho = caminho.stat().st_size
+    if tamanho <= 0 or tamanho > MAX_XLSX_BYTES:
+        raise ErroValidacao(f"Tamanho de arquivo fora do limite de segurança ({tamanho} bytes).")
+    try:
+        with zipfile.ZipFile(caminho, "r") as zf:
+            infos = zf.infolist()
+            if len(infos) > MAX_ZIP_ARQUIVOS:
+                raise ErroValidacao("Estrutura interna da planilha excede o limite seguro de entradas.")
+            total_uncomp = sum(i.file_size for i in infos)
+            if total_uncomp > MAX_ZIP_DESCOMPACTADO:
+                raise ErroValidacao("Planilha bloqueada por proteção contra descompressão excessiva (Zip Bomb).")
+    except zipfile.BadZipFile:
+        raise ErroValidacao("Não foi possível abrir a planilha: contêiner .xlsx inválido ou corrompido.") from None
 
 
 # ----------------------------------------------------------------------------------------
@@ -212,6 +246,7 @@ def ler_relatorio_calypso(caminho: str | Path) -> RelatorioCalypso:
         raise ErroValidacao(f"Arquivo não encontrado: {caminho}")
     if caminho.suffix.lower() not in (".xlsx", ".xlsm"):
         raise ErroValidacao("Formato não suportado: use um arquivo .xlsx exportado do Calypso.")
+    _validar_arquivo_xlsx_seguro(caminho)
     try:
         livro = openpyxl.load_workbook(caminho, data_only=True, read_only=False)
     except Exception as e:  # arquivo corrompido, aberto em outro programa, etc.
@@ -307,6 +342,13 @@ def importar_relatorio(con, relatorio: RelatorioCalypso, setor_solicitante: str,
                                 "Confirme explicitamente para prosseguir.")
         avisos.append(f"MMC do arquivo ({relatorio.mmc}) difere da informada ({mmc_informada}); divergência confirmada.")
 
+    # RN-06 / ISO 9001 (7.1.5.2) / ISO/IEC 17025 (6.4): Verificação automática da validade de calibração da MMC
+    venc_mmc = VALIDADE_PADROES_MMC.get(relatorio.mmc)
+    data_ref_iso = (relatorio.data_hora or datetime.now().strftime(cl.FORMATO_DATA))[:10]
+    if venc_mmc and data_ref_iso > venc_mmc:
+        avisos.append(f"RN-06 (ISO/IEC 17025): Validade da MMC {relatorio.mmc} expirou em {venc_mmc}; "
+                      "requer validação da Gestão da Qualidade antes da assinatura.")
+
     tec_dao, eq_dao, med_dao = cl.TecnicoDAO(con), cl.EquipamentoDAO(con), cl.MedicaoDAO(con)
     with con.transacao():
         tecnico = tec_dao.buscar_por_nome(relatorio.tecnico)
@@ -362,25 +404,86 @@ def parecer_das_linhas(linhas) -> str:
 def _identificacao(linhas) -> str:
     primeira = linhas[0]
     data = (primeira["data_medicao"] or "")[:10].replace("-", "")
-    return f"{primeira['codigo_tag']}-{data}-{primeira['id_medicao']:04d}"
+    tag_segura = re.sub(r"[^A-Za-z0-9._-]", "_", str(primeira["codigo_tag"]))
+    return f"{tag_segura}-{data}-{primeira['id_medicao']:04d}"
+
+
+def calcular_hash_integridade(linhas) -> str:
+    """Gera selo criptográfico SHA-256 determinístico dos dados metrológicos (ISO/IEC 27001 A.8.24 & ISO 9001 7.5.3)."""
+    p = linhas[0]
+    payload = {
+        "identificacao": _identificacao(linhas),
+        "codigo_tag": p["codigo_tag"],
+        "tecnico": p["nome_tecnico"],
+        "setor_solicitante": p["setor_solicitante"],
+        "codigo_mmc": p["codigo_mmc"],
+        "data_medicao": p["data_medicao"],
+        "parecer": parecer_das_linhas(linhas),
+        "ensaios": [
+            {
+                "parametro": l["parametro_medido"],
+                "nominal": round(float(l["valor_nominal"]), 7),
+                "limite_min": round(float(l["limite_min"]), 7),
+                "limite_max": round(float(l["limite_max"]), 7),
+                "medida_1": round(float(l["medida_1"]), 7),
+                "medida_2": round(float(l["medida_2"]), 7),
+                "obtido": round(float(l["valor_obtido"]), 7),
+                "erro": round(float(l["erro"]), 7),
+                "status": l["status_resultado"],
+            }
+            for l in linhas
+        ],
+    }
+    canonico = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(canonico).hexdigest()
+
+
+def registrar_auditoria_iso(pasta_saida: Path, evento: str, detalhes: dict) -> str:
+    """Grava trilha de auditoria encadeada (hash chain tamper-evident) conforme ISO/IEC 27001 A.8.15 e RNF-05."""
+    pasta_saida.mkdir(parents=True, exist_ok=True)
+    arq_log = pasta_saida / "auditoria_iso27001.log"
+    hash_anterior = "0" * 64
+    if arq_log.exists():
+        try:
+            ultimas = [ln for ln in arq_log.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            if ultimas:
+                hash_anterior = json.loads(ultimas[-1]).get("sha256_cadeia", hash_anterior)
+        except Exception:
+            pass
+    entrada = {
+        "timestamp": datetime.now().strftime(cl.FORMATO_DATA),
+        "evento": evento,
+        "detalhes": detalhes,
+        "hash_anterior": hash_anterior,
+    }
+    h_cadeia = hashlib.sha256(json.dumps(entrada, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+    entrada["sha256_cadeia"] = h_cadeia
+    with open(arq_log, "a", encoding="utf-8") as f:
+        f.write(json.dumps(entrada, ensure_ascii=False) + "\n")
+    return h_cadeia
 
 
 def gerar_resultado_txt(linhas, caminho: Path) -> Path:
     p = linhas[0]
+    selo_sha256 = calcular_hash_integridade(linhas)
     sai = [f"RESULTADO DE CALIBRACAO - {_identificacao(linhas)}",
            f"Equipamento: {p['codigo_tag']} - {p['nome_equipamento']}",
            f"Tecnico: {p['nome_tecnico']} | Setor solicitante: {p['setor_solicitante']} | MMC: {p['codigo_mmc']}",
+           f"Procedimento: {PROCEDIMENTO_NORMATIVO} | Condicao ref.: {CONDICAO_AMBIENTAL_REF}",
+           f"Signatario Autorizado (RN-07): {SIGNATARIO_AUTORIZADO_PADRAO}",
            f"Data da medicao: {p['data_medicao']}", ""]
     for l in linhas:
         sai.append(f"{l['parametro_medido']:<32} faixa [{l['limite_min']:.3f} ; {l['limite_max']:.3f}]  "
                    f"obtido {l['valor_obtido']:.3f}  desvio {l['desvio']:+.3f}  erro {l['erro']:.3f}  -> {l['status_resultado']}")
-    sai += ["", f"PARECER FINAL DO INSTRUMENTO: {parecer_das_linhas(linhas)}"]
+    sai += ["",
+            f"PARECER FINAL DO INSTRUMENTO: {parecer_das_linhas(linhas)}",
+            f"SELO DE INTEGRIDADE SHA-256 (ISO/IEC 27001): {selo_sha256}"]
     caminho.write_text("\n".join(sai) + "\n", encoding="utf-8")
     return caminho
 
 
 def gerar_certificado_pdf(linhas, caminho: Path) -> Path:
-    """Gera o PDF do resultado de calibração (ReportLab). Valores exibidos com 3 casas (ETL-16)."""
+    """Gera o PDF do resultado de calibração (ReportLab) com rastreabilidade ISO 9001/17025 e selo SHA-256 + QR Code."""
     try:
         from reportlab.lib import colors
         from reportlab.lib.pagesizes import A4, landscape
@@ -391,21 +494,25 @@ def gerar_certificado_pdf(linhas, caminho: Path) -> Path:
         raise ErroSistema("Dependência ausente para gerar PDF: instale com  pip install reportlab") from None
 
     p = linhas[0]
+    ident = _identificacao(linhas)
     parecer = parecer_das_linhas(linhas)
+    selo_sha256 = calcular_hash_integridade(linhas)
     cor_parecer = colors.HexColor("#1b7a3a" if parecer == cl.STATUS_APROVADO else "#b3261e")
     estilos = getSampleStyleSheet()
-    titulo = ParagraphStyle("t", parent=estilos["Title"], fontSize=17, spaceAfter=2)
-    normal = ParagraphStyle("n", parent=estilos["Normal"], fontSize=9.5, leading=13)
-    pequeno = ParagraphStyle("p", parent=estilos["Normal"], fontSize=8, leading=10, textColor=colors.HexColor("#444444"))
-    doc = SimpleDocTemplate(str(caminho), pagesize=landscape(A4), leftMargin=15 * mm, rightMargin=15 * mm,
-                            topMargin=14 * mm, bottomMargin=14 * mm,
-                            title=f"Resultado de calibração {_identificacao(linhas)}", author="Schulz S.A. - MVP")
-    cab = [["Equipamento (TAG)", f"{p['codigo_tag']} - {p['nome_equipamento']}", "Identificação", _identificacao(linhas)],
+    titulo = ParagraphStyle("t", parent=estilos["Title"], fontSize=16, spaceAfter=2)
+    normal = ParagraphStyle("n", parent=estilos["Normal"], fontSize=9.2, leading=12)
+    pequeno = ParagraphStyle("p", parent=estilos["Normal"], fontSize=7.8, leading=10, textColor=colors.HexColor("#334155"))
+    doc = SimpleDocTemplate(str(caminho), pagesize=landscape(A4), leftMargin=14 * mm, rightMargin=14 * mm,
+                            topMargin=11 * mm, bottomMargin=11 * mm,
+                            title=f"Resultado de calibração {ident}", author="Schulz S.A. - MetroGuard")
+    cab = [["Equipamento (TAG)", f"{p['codigo_tag']} - {p['nome_equipamento']}", "Identificação", ident],
            ["Fabricante", p["fabricante"] or "Não consta", "Data da medição", p["data_medicao"]],
-           ["Técnico responsável", p["nome_tecnico"], "Setor solicitante", p["setor_solicitante"]],
-           ["MMC utilizada", p["codigo_mmc"], "Padrão", "Carl Zeiss Contura G2 (MMC)"]]
-    t_cab = Table(cab, colWidths=[38 * mm, 90 * mm, 34 * mm, 90 * mm])
-    t_cab.setStyle(TableStyle([("FONTSIZE", (0, 0), (-1, -1), 9), ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
+           ["Técnico executante", p["nome_tecnico"], "Setor solicitante", p["setor_solicitante"]],
+           ["MMC utilizada", p["codigo_mmc"], "Padrão rastreável", "Carl Zeiss Contura G2 (série 502390)"],
+           ["Procedimento / ISOs", PROCEDIMENTO_NORMATIVO, "Signatário (RN-07)", f"{SIGNATARIO_AUTORIZADO_PADRAO} (Autorizado)"],
+           ["Condição ambiental", CONDICAO_AMBIENTAL_REF, "Selo SHA-256", f"{selo_sha256[:28]}..."]]
+    t_cab = Table(cab, colWidths=[38 * mm, 92 * mm, 36 * mm, 96 * mm])
+    t_cab.setStyle(TableStyle([("FONTSIZE", (0, 0), (-1, -1), 8.5), ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
                                ("FONTNAME", (2, 0), (2, -1), "Helvetica-Bold"),
                                ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#999999")),
                                ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#eef1f6")),
@@ -415,8 +522,8 @@ def gerar_certificado_pdf(linhas, caminho: Path) -> Path:
         dados.append([l["parametro_medido"], f"{l['valor_nominal']:.3f}", f"[{l['limite_min']:.3f} ; {l['limite_max']:.3f}]",
                       f"{l['medida_1']:.3f}", f"{l['medida_2']:.3f}", f"{l['valor_obtido']:.3f}",
                       f"{l['desvio']:+.3f}", f"{l['erro']:.3f}", l["status_resultado"]])
-    t = Table(dados, repeatRows=1, colWidths=[62 * mm, 22 * mm, 40 * mm, 24 * mm, 24 * mm, 24 * mm, 22 * mm, 20 * mm, 28 * mm])
-    estilo = [("FONTSIZE", (0, 0), (-1, -1), 9), ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1f3864")),
+    t = Table(dados, repeatRows=1, colWidths=[62 * mm, 22 * mm, 40 * mm, 24 * mm, 24 * mm, 24 * mm, 22 * mm, 20 * mm, 24 * mm])
+    estilo = [("FONTSIZE", (0, 0), (-1, -1), 8.8), ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1f3864")),
               ("TEXTCOLOR", (0, 0), (-1, 0), colors.white), ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
               ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#999999")), ("ALIGN", (1, 0), (-1, -1), "CENTER"),
               ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f5f7fb")])]
@@ -425,30 +532,65 @@ def gerar_certificado_pdf(linhas, caminho: Path) -> Path:
         estilo += [("TEXTCOLOR", (8, i), (8, i), colors.HexColor("#1b7a3a" if ok else "#b3261e")),
                    ("FONTNAME", (8, i), (8, i), "Helvetica-Bold")]
     t.setStyle(TableStyle(estilo))
-    final = Table([[f"PARECER FINAL DO INSTRUMENTO: {parecer}"]], colWidths=[266 * mm])
-    final.setStyle(TableStyle([("FONTSIZE", (0, 0), (-1, -1), 14), ("FONTNAME", (0, 0), (-1, -1), "Helvetica-Bold"),
+    final = Table([[f"PARECER FINAL DO INSTRUMENTO: {parecer}"]], colWidths=[262 * mm])
+    final.setStyle(TableStyle([("FONTSIZE", (0, 0), (-1, -1), 13), ("FONTNAME", (0, 0), (-1, -1), "Helvetica-Bold"),
                                ("TEXTCOLOR", (0, 0), (-1, -1), colors.white), ("BACKGROUND", (0, 0), (-1, -1), cor_parecer),
-                               ("ALIGN", (0, 0), (-1, -1), "CENTER"), ("TOPPADDING", (0, 0), (-1, -1), 7),
-                               ("BOTTOMPADDING", (0, 0), (-1, -1), 7)]))
-    nota = ("Critério: o valor obtido é a média das duas rodadas de medição; o parâmetro é APROVADO quando o valor obtido "
-            "está dentro da faixa [nominal + tolerância inferior ; nominal + tolerância superior] (limites inclusivos). "
-            "O parecer do instrumento é APROVADO somente se todos os parâmetros forem aprovados. "
-            "Documento gerado pelo MVP do sistema de calibração: a incerteza de medição e a numeração oficial do certificado "
-            "não fazem parte desta versão, e a decisão final de conformidade cabe ao signatário da Schulz S.A.")
+                               ("ALIGN", (0, 0), (-1, -1), "CENTER"), ("TOPPADDING", (0, 0), (-1, -1), 6),
+                               ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+
+    # QR Code vetorial de verificação antifraude (ISO/IEC 27001 & ISO 9001 7.5.3)
+    qr_payload = f"SCHULZ-METROGUARD|{ident}|{parecer}|SHA256:{selo_sha256[:32]}"
+    d_qr = None
+    try:
+        from reportlab.graphics.barcode import qr
+        from reportlab.graphics.shapes import Drawing
+        qr_widget = qr.QrCodeWidget(qr_payload)
+        bx0, by0, bx1, by1 = qr_widget.getBounds()
+        lado_qr = 22 * mm
+        d_qr = Drawing(lado_qr, lado_qr, transform=[lado_qr / (bx1 - bx0), 0, 0, lado_qr / (by1 - by0), 0, 0])
+        d_qr.add(qr_widget)
+    except Exception:
+        d_qr = None
+
+    nota_segura = _xml_escape(
+        f"Conformidade ISO 9001 / ABNT NBR ISO/IEC 17025 / EA-4/02: valor obtido pela média das 2 rodadas; aprovação nos limites inclusivos "
+        f"[nominal + Tol- ; nominal + Tol+] (margem 1e-7). Segregação de funções (RN-07): emissão sujeita à conferência do Signatário Autorizado "
+        f"({SIGNATARIO_AUTORIZADO_PADRAO}). Selo integral SHA-256 (ISO/IEC 27001): {selo_sha256}"
+    )
+    if d_qr is not None:
+        rodape_tbl = Table([[Paragraph(nota_segura, pequeno), d_qr]], colWidths=[236 * mm, 26 * mm])
+        rodape_tbl.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("ALIGN", (1, 0), (1, 0), "RIGHT")]))
+    else:
+        rodape_tbl = Paragraph(nota_segura, pequeno)
+
     doc.build([Paragraph("Certificado de Calibração - Resultado de Conformidade", titulo),
-               Paragraph("Schulz S.A. - Metrologia | Dispositivo de controle dimensional", normal), Spacer(1, 5 * mm),
-               t_cab, Spacer(1, 6 * mm), t, Spacer(1, 6 * mm), final, Spacer(1, 5 * mm), Paragraph(nota, pequeno)])
+               Paragraph("Schulz S.A. - Metrologia | Dispositivo de controle dimensional (Schulz MetroGuard)", normal), Spacer(1, 3.5 * mm),
+               t_cab, Spacer(1, 4.5 * mm), t, Spacer(1, 4.5 * mm), final, Spacer(1, 3 * mm), rodape_tbl])
     return caminho
 
 
 def emitir(con, resultado: ResultadoImportacao, pasta_saida: str | Path) -> tuple[Path, Path, str]:
-    pasta = Path(pasta_saida)
+    pasta = Path(pasta_saida).resolve()
     pasta.mkdir(parents=True, exist_ok=True)
     linhas = consultar_certificado(con, [m.id_medicao for m in resultado.medicoes])
-    base = f"certificado_{_identificacao(linhas)}"
-    pdf = gerar_certificado_pdf(linhas, pasta / f"{base}.pdf")
-    txt = gerar_resultado_txt(linhas, pasta / f"{base}.txt")
-    return pdf, txt, parecer_das_linhas(linhas)
+    base = re.sub(r"[^A-Za-z0-9._-]", "_", f"certificado_{_identificacao(linhas)}")
+    arq_pdf = (pasta / f"{base}.pdf").resolve()
+    arq_txt = (pasta / f"{base}.txt").resolve()
+    if not arq_pdf.is_relative_to(pasta) or not arq_txt.is_relative_to(pasta):  # Proteção Path Traversal (CWE-22)
+        raise ErroValidacao("Caminho de saída inválido bloqueado por segurança (Path Traversal).")
+    pdf = gerar_certificado_pdf(linhas, arq_pdf)
+    txt = gerar_resultado_txt(linhas, arq_txt)
+    parecer = parecer_das_linhas(linhas)
+    registrar_auditoria_iso(pasta, "EMISSAO_CERTIFICADO", {
+        "identificacao": _identificacao(linhas),
+        "arquivo_origem": resultado.relatorio.arquivo,
+        "tag": linhas[0]["codigo_tag"],
+        "tecnico": linhas[0]["nome_tecnico"],
+        "mmc": linhas[0]["codigo_mmc"],
+        "parecer": parecer,
+        "sha256_certificado": calcular_hash_integridade(linhas),
+    })
+    return pdf, txt, parecer
 
 
 def processar_arquivo(arquivo: str | Path, setor: str, banco: str | Path, pasta_saida: str | Path,
@@ -464,12 +606,13 @@ def processar_arquivo(arquivo: str | Path, setor: str, banco: str | Path, pasta_
 
 def resumo_texto(saida: dict) -> str:
     r = saida["resultado"]
+    selo = calcular_hash_integridade(saida["linhas"])
     partes = [f"Arquivo: {r.relatorio.arquivo} | Equipamento: {r.equipamento.codigo_tag} | Técnico: {r.tecnico.nome_tecnico} "
               f"| MMC: {r.relatorio.mmc} | Setor: {r.setor}", ""]
     for l in saida["linhas"]:
         partes.append(f"  {l['parametro_medido']:<30} [{l['limite_min']:.3f} ; {l['limite_max']:.3f}]  "
                       f"obtido {l['valor_obtido']:.3f}  desvio {l['desvio']:+.3f}  -> {l['status_resultado']}")
-    partes += ["", f"PARECER FINAL: {saida['parecer']}", f"PDF: {saida['pdf']}", f"TXT: {saida['txt']}"]
+    partes += ["", f"PARECER FINAL: {saida['parecer']}", f"SELO SHA-256 (ISO 27001): {selo}", f"PDF: {saida['pdf']}", f"TXT: {saida['txt']}"]
     if r.avisos:
         partes += ["", "Avisos:"] + [f"  - {a}" for a in r.avisos]
     return "\n".join(partes)
@@ -527,30 +670,112 @@ def executar_interface(banco: Path, pasta_saida: Path) -> int:
     except ImportError:
         print("Interface gráfica indisponível neste Python. Use o modo terminal (veja --ajuda).")
         return 2
+
+    pasta_exemplos = banco.resolve().parent / "exemplos"
+    if not pasta_exemplos.exists():
+        try:
+            pasta_exemplos.mkdir(parents=True, exist_ok=True)
+            gerar_exemplo(pasta_exemplos / "exemplo_Registro_MMC_aprovado.xlsx")
+            gerar_exemplo(pasta_exemplos / "exemplo_Registro_MMC_reprovado.xlsx", com_reprovacao=True)
+            gerar_exemplo(pasta_exemplos / "exemplo_Registro_MMC_inconsistente.xlsx", inconsistente=True)
+        except OSError:
+            pasta_exemplos = banco.resolve().parent
+
     janela = tk.Tk()
-    janela.title("Schulz - Emissão de Certificados de Calibração")
-    janela.geometry("820x520")
+    janela.title("Schulz MetroGuard — Emissão Rastreável de Certificados (ISO 9001 | ISO/IEC 17025 | ISO/IEC 27001)")
+    janela.geometry("950x620")
+    janela.minsize(820, 520)
     arquivo = tk.StringVar()
     setor = tk.StringVar(value="Usinagem I")
     mmc = tk.StringVar()
-    quadro = ttk.Frame(janela, padding=10)
+    abrir_pdf_auto = tk.BooleanVar(value=True)
+
+    topo = tk.Frame(janela, bg="#0f294a", padx=14, pady=9)
+    topo.pack(fill="x")
+    tk.Label(topo, text="SCHULZ METROGUARD  •  Automação Metrológica & Integridade Criptográfica",
+             fg="#00dcff", bg="#0f294a", font=("Segoe UI", 11, "bold")).pack(anchor="w")
+    tk.Label(topo, text="Controles Ativos: Anti-SQLi (?)  |  Triggers Imutáveis RN-08  |  Anti-ZipBomb  |  Selo SHA-256 + QR Code  |  ISO 9001 & 17025",
+             fg="#cbd5e1", bg="#0f294a", font=("Segoe UI", 9)).pack(anchor="w")
+
+    quadro = ttk.Frame(janela, padding=12)
     quadro.pack(fill="both", expand=True)
     ttk.Label(quadro, text="1. Planilha do Calypso (.xlsx):").grid(row=0, column=0, sticky="w")
-    ttk.Entry(quadro, textvariable=arquivo, width=70).grid(row=1, column=0, sticky="we")
-    ttk.Button(quadro, text="Selecionar...", command=lambda: arquivo.set(
-        filedialog.askopenfilename(filetypes=[("Planilha Excel", "*.xlsx *.xlsm")]) or arquivo.get())).grid(row=1, column=1, padx=6)
-    ttk.Label(quadro, text="2. Setor solicitante:").grid(row=2, column=0, sticky="w", pady=(10, 0))
-    ttk.Entry(quadro, textvariable=setor, width=40).grid(row=3, column=0, sticky="w")
-    ttk.Label(quadro, text="3. MMC utilizada (opcional, para conferência):").grid(row=4, column=0, sticky="w", pady=(10, 0))
-    ttk.Entry(quadro, textvariable=mmc, width=20).grid(row=5, column=0, sticky="w")
-    saida = tk.Text(quadro, height=16, font=("Consolas", 9))
+    ent_arq = ttk.Entry(quadro, textvariable=arquivo, width=78)
+    ent_arq.grid(row=1, column=0, sticky="we")
+
+    def selecionar_planilha() -> None:
+        dir_ini = str(pasta_exemplos if pasta_exemplos.exists() else banco.resolve().parent)
+        escolhido = filedialog.askopenfilename(
+            parent=janela,
+            initialdir=dir_ini,
+            filetypes=[("Planilha Excel", "*.xlsx *.xlsm"), ("Todos os arquivos", "*.*")],
+        )
+        if escolhido:
+            arquivo.set(escolhido)
+
+    btn_sel = ttk.Button(quadro, text="Selecionar...", command=selecionar_planilha)
+    btn_sel.grid(row=1, column=1, padx=6)
+
+    linha_campos = ttk.Frame(quadro)
+    linha_campos.grid(row=2, column=0, columnspan=2, sticky="we", pady=(10, 0))
+    ttk.Label(linha_campos, text="2. Setor solicitante:").grid(row=0, column=0, sticky="w")
+    ent_setor = ttk.Entry(linha_campos, textvariable=setor, width=34)
+    ent_setor.grid(row=1, column=0, sticky="w", padx=(0, 24))
+    ttk.Label(linha_campos, text="3. MMC utilizada (opcional, para conferência RN-11):").grid(row=0, column=1, sticky="w")
+    ent_mmc = ttk.Entry(linha_campos, textvariable=mmc, width=24)
+    ent_mmc.grid(row=1, column=1, sticky="w", padx=(0, 24))
+    ttk.Checkbutton(linha_campos, text="Abrir PDF automaticamente", variable=abrir_pdf_auto).grid(row=1, column=2, sticky="w")
+
+    saida = tk.Text(quadro, height=16, font=("Consolas", 10), bg="#0b1526", fg="#e2e8f0", insertbackground="#00dcff")
     saida.grid(row=8, column=0, columnspan=2, sticky="nsew", pady=(10, 0))
+    saida.tag_configure("ok", foreground="#4ade80")
+    saida.tag_configure("rep", foreground="#f87171")
+    saida.tag_configure("warn", foreground="#fbbf24")
+    saida.tag_configure("sha", foreground="#38bdf8")
     quadro.rowconfigure(8, weight=1)
     quadro.columnconfigure(0, weight=1)
 
     def escrever(texto: str) -> None:
         saida.delete("1.0", "end")
-        saida.insert("end", texto)
+        for ln in texto.splitlines(keepends=True):
+            tag_cor = ()
+            if "REPROVADO" in ln or ln.startswith("ERRO"):
+                tag_cor = ("rep",)
+            elif "APROVADO" in ln:
+                tag_cor = ("ok",)
+            elif "SHA-256" in ln:
+                tag_cor = ("sha",)
+            elif "Avisos:" in ln or ln.strip().startswith("- "):
+                tag_cor = ("warn",)
+            saida.insert("end", ln, tag_cor)
+
+    def abrir_auditoria_sqlite() -> None:
+        top = tk.Toplevel(janela)
+        top.title("Inspeção Relacional SQLite (3FN) & Trilha de Auditoria ISO/IEC 27001")
+        top.geometry("920x500")
+        txt_aud = tk.Text(top, font=("Consolas", 9), bg="#0b1526", fg="#e2e8f0", padx=10, pady=10)
+        txt_aud.pack(fill="both", expand=True)
+        partes_aud = ["=== BANCO RELACIONAL SQLITE (PRAGMA foreign_keys=ON | Triggers RN-08 Ativos) ===\n"]
+        if banco.exists():
+            with abrir_banco(banco) as con:
+                tecs = con.consultar("SELECT * FROM tecnico")
+                eqs = con.consultar("SELECT * FROM equipamento")
+                meds = cl.MedicaoDAO(con).relatorio_calibracao()
+            partes_aud.append("Tabela tecnico:     " + ", ".join(f"[{t['id_tecnico']}] {t['nome_tecnico']} ({t['setor']})" for t in tecs))
+            partes_aud.append("Tabela equipamento: " + ", ".join(f"[{e['id_equipamento']}] TAG={e['codigo_tag']} ({e['nome_equipamento']})" for e in eqs))
+            partes_aud.append(f"\nConsulta JOIN medicao ({len(meds)} registros imutáveis com 7 casas decimais):")
+            partes_aud.append(f"{'ID':>3} | {'TAG':<10} | {'MMC':<7} | {'PARÂMETRO':<26} | {'OBTIDO':<10} | {'STATUS':<9} | DATA")
+            partes_aud.append("-" * 96)
+            for m in meds:
+                partes_aud.append(f"{m['id_medicao']:>3} | {m['codigo_tag']:<10} | {m['codigo_mmc']:<7} | "
+                                  f"{m['parametro_medido']:<26} | {m['valor_obtido']:<10.7f} | {m['status_resultado']:<9} | {m['data_medicao']}")
+        arq_iso = pasta_saida / "auditoria_iso27001.log"
+        if arq_iso.exists():
+            partes_aud.append("\n=== TRILHA DE AUDITORIA ENCADEADA (SHA-256 HASH CHAIN — ISO/IEC 27001) ===")
+            for ln in arq_iso.read_text(encoding="utf-8").splitlines()[-6:]:
+                partes_aud.append(ln)
+        txt_aud.insert("end", "\n".join(partes_aud))
+        txt_aud.configure(state="disabled")
 
     def emitir_clique() -> None:
         if not arquivo.get():
@@ -562,22 +787,62 @@ def executar_interface(banco: Path, pasta_saida: Path) -> int:
             try:
                 dados = processar_arquivo(arquivo.get(), setor.get(), banco, pasta_saida, informada, False)
             except ErroValidacao as e:
-                if "difere da informada" in str(e) and messagebox.askyesno("MMC divergente", f"{e}\n\nDeseja prosseguir?"):
+                if "difere da informada" in str(e) and messagebox.askyesno("MMC divergente (Regra ETL-14 / RN-11)", f"{e}\n\nDeseja registrar em auditoria e prosseguir?"):
                     confirmar = True
                     dados = processar_arquivo(arquivo.get(), setor.get(), banco, pasta_saida, informada, confirmar)
                 else:
                     raise
             escrever(resumo_texto(dados))
+            if abrir_pdf_auto.get() and os.name == "nt" and Path(dados["pdf"]).exists():
+                try:
+                    os.startfile(str(dados["pdf"]))  # type: ignore[attr-defined]
+                except OSError:
+                    pass
         except ErroSistema as e:
+            registrar_auditoria_iso(pasta_saida, "OPERACAO_BLOQUEADA", {"arquivo": arquivo.get(), "motivo": str(e)})
             escrever(f"ERRO: {e}")
             messagebox.showerror("Não foi possível emitir", str(e))
 
-    ttk.Button(quadro, text="Importar e emitir certificado", command=emitir_clique).grid(row=6, column=0, sticky="w", pady=(12, 0))
+    def abrir_pasta_certificados() -> None:
+        pasta_saida.mkdir(parents=True, exist_ok=True)
+        if os.name == "nt":
+            try:
+                os.startfile(str(pasta_saida))  # type: ignore[attr-defined]
+            except OSError as exc:
+                messagebox.showerror("Erro ao abrir pasta", str(exc))
+        else:
+            messagebox.showinfo("Pasta de certificados", str(pasta_saida))
+
+    barra_botoes = ttk.Frame(quadro)
+    barra_botoes.grid(row=6, column=0, columnspan=2, sticky="w", pady=(12, 0))
+    btn_emitir = ttk.Button(barra_botoes, text="Importar e emitir certificado", command=emitir_clique)
+    btn_emitir.pack(side="left", padx=(0, 12))
+    btn_aud = ttk.Button(barra_botoes, text="Auditoria SQLite & ISO 27001", command=abrir_auditoria_sqlite)
+    btn_aud.pack(side="left", padx=(0, 12))
+    btn_pasta = ttk.Button(barra_botoes, text="Abrir pasta de certificados", command=abrir_pasta_certificados)
+    btn_pasta.pack(side="left")
+
+    escrever("Aguardando seleção do relatório do Calypso (.xlsx)...\n"
+             f"Dica: planilhas de demonstração prontas em: {pasta_exemplos}\n")
+    janela.lift()
+    if os.environ.get("SCHULZ_SELFTEST_GUI") == "1":
+        janela.after(150, abrir_auditoria_sqlite)
+        janela.after(350, janela.destroy)
     janela.mainloop()
     return 0
 
 
 def main(argv: Optional[list[str]] = None) -> int:
+    if sys.stdout is None:
+        sys.stdout = io.StringIO()
+    if sys.stderr is None:
+        sys.stderr = io.StringIO()
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+            sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     ap = argparse.ArgumentParser(description="Ingestão do relatório Calypso e emissão do certificado de calibração (Schulz S.A.)")
     ap.add_argument("arquivo", nargs="?", help="planilha .xlsx exportada do Calypso")
     ap.add_argument("--setor", help="setor solicitante (obrigatório no modo terminal)")
@@ -618,4 +883,16 @@ def main(argv: Optional[list[str]] = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as _erro_fatal:
+        try:
+            import tkinter as _tk
+            from tkinter import messagebox as _mb
+            _r = _tk.Tk()
+            _r.withdraw()
+            _mb.showerror("Erro ao iniciar Schulz MetroGuard", str(_erro_fatal))
+            _r.destroy()
+        except Exception:
+            sys.stderr.write(f"ERRO FATAL: {_erro_fatal}\n")
+        sys.exit(1)

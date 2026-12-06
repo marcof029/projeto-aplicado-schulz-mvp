@@ -180,5 +180,60 @@ class TestCLI(Base):
         self.assertEqual(ger.main(["--listar", "--banco", str(self.banco)]), 0)
 
 
+class TestSegurancaEConformidadeISO(Base):
+    def test_trigger_bloqueia_update_e_delete_direto_na_medicao(self):
+        self.processar(self.ok)
+        with ger.abrir_banco(self.banco) as con:
+            with self.assertRaises(cl.ErroIntegridade):
+                con.executar("UPDATE medicao SET medida_1=6.075, medida_2=6.075, valor_obtido=6.075, "
+                             "erro=0.0, status_resultado='APROVADO' WHERE id_medicao=1")
+            with self.assertRaises(cl.ErroIntegridade):
+                con.executar("DELETE FROM medicao WHERE id_medicao=1")
+
+    def test_bloqueio_path_traversal_na_tag(self):
+        with self.assertRaises(cl.ErroValidacao):
+            cl.Equipamento("../../etc/passwd", "Invalido")
+
+    def test_bloqueio_formula_injection_dde(self):
+        with self.assertRaises(cl.ErroValidacao):
+            cl.Tecnico("=CMD|' /C calc'!A0", "Metrologia")
+
+    def test_bloqueio_arquivo_falso_ou_corrompido_xlsx(self):
+        falso = self.dir / "falso.xlsx"
+        falso.write_bytes(b"nao e um zip valido")
+        with self.assertRaises(cl.ErroValidacao):
+            ger.ler_relatorio_calypso(falso)
+
+    def test_selo_sha256_deterministico_e_trilha_iso27001(self):
+        s = self.processar(self.ok)
+        txt = s["txt"].read_text(encoding="utf-8")
+        self.assertIn("SELO DE INTEGRIDADE SHA-256 (ISO/IEC 27001):", txt)
+        self.assertIn("João Carlos Gomes de Oliveira", txt)
+        log_iso = self.dir / "saida" / "auditoria_iso27001.log"
+        self.assertTrue(log_iso.exists())
+        self.assertIn("EMISSAO_CERTIFICADO", log_iso.read_text(encoding="utf-8"))
+
+    def test_alerta_rn06_quando_medicao_posterior_a_validade_mmc(self):
+        wb = openpyxl.load_workbook(self.ok)
+        wb["Report"]["D5"] = "15/09/2026"  # após 2026-08-31 (validade da MMC 500011)
+        pos_venc = self.dir / "pos_venc.xlsx"
+        wb.save(pos_venc)
+        s = self.processar(pos_venc)
+        self.assertTrue(any("RN-06" in a for a in s["resultado"].avisos))
+
+    def test_interface_grafica_inicializa_sem_tcl_error(self):
+        import os
+        antigo = os.environ.get("SCHULZ_SELFTEST_GUI")
+        os.environ["SCHULZ_SELFTEST_GUI"] = "1"
+        try:
+            rc = ger.executar_interface(self.banco, self.dir / "saida_gui")
+            self.assertEqual(rc, 0)
+        finally:
+            if antigo is None:
+                os.environ.pop("SCHULZ_SELFTEST_GUI", None)
+            else:
+                os.environ["SCHULZ_SELFTEST_GUI"] = antigo
+
+
 if __name__ == "__main__":
     unittest.main()

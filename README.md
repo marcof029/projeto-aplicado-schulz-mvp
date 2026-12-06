@@ -30,6 +30,13 @@ O PDF e o TXT do certificado são gravados na pasta `certificados`. Exemplos já
 - **`.exe` único (PyInstaller):** `build_exe.bat` gera `dist\Schulz_Calibracao.exe`.
 Detalhes no `08_mvp_final_manual.md`.
 
+## Segurança Cibernética e Conformidade Normativa (Hardening)
+Camadas de proteção e rastreabilidade aplicadas ao motor de ingestão, banco relacional e emissão documental:
+- **Prevenção contra SQL Injection (CWE-89):** consultas 100% parametrizadas (`?`), lista branca estrita de colunas no DAO e endurecimento da sessão SQLite (`PRAGMA trusted_schema = OFF`, `secure_delete = ON`, `cell_size_check = ON`).
+- **Imutabilidade Metrológica no SGBD (`RN-08` / ABNT NBR ISO/IEC 17025 — item 7.11.3):** *triggers* `BEFORE UPDATE` e `BEFORE DELETE` em `medicao` bloqueiam adulteração ou exclusão de ensaios inclusive via acesso externo direto ao `.db`.
+- **Defesa na Ingestão de Planilhas:** inspeção estrutural contra *Zip Bomb / XML Bomb* (`CWE-409`), bloqueio de *Formula/DDE Injection* (`CWE-1236`), contenção contra *Path Traversal* (`CWE-22`) e escape XML na renderização PDF.
+- **Integridade Criptográfica e Auditoria (`ISO/IEC 27001 — A.8.15` & `ISO 9001 — 7.1.5.2`):** selo determinístico **SHA-256** + **QR Code vetorial** impressos no certificado, conferência automática da validade de calibração da MMC (`RN-06`) e trilha de auditoria encadeada por hash (`auditoria_iso27001.log`).
+
 ## Estrutura
 ```text
 03_banco.sql          esquema SQLite            04_classes.py   domínio, DAOs, conexão, log

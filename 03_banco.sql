@@ -61,3 +61,17 @@ CREATE TABLE medicao (
 
 CREATE INDEX idx_medicao_equipamento ON medicao (id_equipamento);
 CREATE INDEX idx_medicao_tecnico     ON medicao (id_tecnico);
+
+-- Blindagem de Imutabilidade no próprio motor SQLite (RN-08 / ISO/IEC 17025 item 7.11.3 / ISO 9001 item 7.5.3):
+-- Impede adulteração retroativa (UPDATE ou DELETE) mesmo via acesso externo direto ao arquivo .db.
+CREATE TRIGGER trg_medicao_bloquear_update
+BEFORE UPDATE ON medicao
+BEGIN
+    SELECT RAISE(ABORT, 'RN-08 / ISO 17025: Registro de medicao emitido e imutavel (UPDATE bloqueado no SGBD).');
+END;
+
+CREATE TRIGGER trg_medicao_bloquear_delete
+BEFORE DELETE ON medicao
+BEGIN
+    SELECT RAISE(ABORT, 'RN-08 / ISO 17025: Registro de medicao emitido e imutavel (DELETE bloqueado no SGBD).');
+END;

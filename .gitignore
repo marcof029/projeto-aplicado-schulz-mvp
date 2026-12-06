@@ -6,3 +6,7 @@ __pycache__/
 .venv/
 venv/
 .vscode/
+build/
+dist/
+dist_demo_live/
+*.spec

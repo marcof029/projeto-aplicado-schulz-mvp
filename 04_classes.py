@@ -72,17 +72,29 @@ def _limpar_texto(valor: object) -> str:
     return re.sub(r"\s+", " ", texto).strip()
 
 
+_PADRAO_FORMULA_INJECTION = re.compile(r"^[=+\-@]\s*[A-Za-z_]{2,}\s*[\(\|!]")
+
+
+def _validar_sem_formula_maliciosa(texto: str, campo: str) -> str:
+    """Bloqueia payloads de Formula/DDE Injection (CWE-1236) vindos de planilhas externas."""
+    if _PADRAO_FORMULA_INJECTION.match(texto):
+        raise ErroValidacao(f"Conteúdo potencialmente inseguro bloqueado no campo '{campo}'.")
+    return texto
+
+
 def _texto_obrigatorio(valor: object, campo: str) -> str:
     texto = _limpar_texto(valor)
     if not texto:
         raise ErroValidacao(f"O campo '{campo}' é obrigatório.")
-    return texto
+    return _validar_sem_formula_maliciosa(texto, campo)
 
 
 def _texto_opcional(valor: object) -> Optional[str]:
     """Converte placeholders de planilha (ex.: 'Não consta') em None."""
     texto = _limpar_texto(valor)
-    return None if texto.lower() in _PLACEHOLDERS_NULOS else texto
+    if texto.lower() in _PLACEHOLDERS_NULOS:
+        return None
+    return _validar_sem_formula_maliciosa(texto, "campo_opcional")
 
 
 def _numero(valor: object, campo: str) -> float:
@@ -201,8 +213,11 @@ class Equipamento:
 
     @codigo_tag.setter
     def codigo_tag(self, valor: str) -> None:
-        """Padroniza a TAG (sem espaços nas pontas e em maiúsculas) para o UNIQUE do banco funcionar."""
-        self._codigo_tag = _texto_obrigatorio(valor, "codigo_tag").upper()
+        """Padroniza a TAG e bloqueia caracteres de Path Traversal (CWE-22)."""
+        limpo = _texto_obrigatorio(valor, "codigo_tag").upper()
+        if any(sep in limpo for sep in ("/", "\\", "..", ":", "\x00")) or len(limpo) > 40:
+            raise ErroValidacao(f"Código TAG inválido ou inseguro: {valor!r}.")
+        self._codigo_tag = limpo
 
     @property
     def nome_equipamento(self) -> str:
@@ -427,6 +442,12 @@ class ConexaoSQLite:
             self._cx = sqlite3.connect(self._caminho, isolation_level=None)  # transações explícitas
             self._cx.row_factory = sqlite3.Row
             self._cx.execute("PRAGMA foreign_keys = ON")
+            self._cx.execute("PRAGMA secure_delete = ON")
+            for pragma_def in ("PRAGMA trusted_schema = OFF", "PRAGMA cell_size_check = ON"):
+                try:
+                    self._cx.execute(pragma_def)
+                except sqlite3.Error:
+                    pass
             if self._cx.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
                 raise ErroBancoDados("Não foi possível ativar as chaves estrangeiras (PRAGMA foreign_keys).")
         except sqlite3.Error as e:
@@ -670,6 +691,12 @@ class MedicaoDAO(_DAOBase):
         JOIN equipamento e ON e.id_equipamento = m.id_equipamento
         JOIN tecnico t ON t.id_tecnico = m.id_tecnico"""
 
+    _COLUNAS_PERMITIDAS = frozenset({
+        "id_equipamento", "id_tecnico", "setor_solicitante", "codigo_mmc", "parametro_medido",
+        "valor_nominal", "tolerancia_min", "tolerancia_max", "medida_1", "medida_2",
+        "valor_obtido", "erro", "status_resultado", "data_medicao",
+    })
+
     def inserir(self, medicao: Medicao) -> Medicao:
         colunas = ["id_equipamento", "id_tecnico", "setor_solicitante", "codigo_mmc", "parametro_medido",
                    "valor_nominal", "tolerancia_min", "tolerancia_max", "medida_1", "medida_2",
@@ -681,6 +708,8 @@ class MedicaoDAO(_DAOBase):
         if medicao.data_medicao is not None:  # senão vale o DEFAULT CURRENT_TIMESTAMP do banco
             colunas.append("data_medicao")
             valores.append(medicao.data_medicao)
+        if not set(colunas).issubset(self._COLUNAS_PERMITIDAS):
+            raise ErroBancoDados("Violação de lista branca de colunas SQL.")
         sql = f"INSERT INTO medicao ({', '.join(colunas)}) VALUES ({', '.join('?' * len(colunas))})"
         with self._con.transacao():
             cur = self._con.executar(sql, tuple(valores))
