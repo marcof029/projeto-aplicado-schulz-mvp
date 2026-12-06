@@ -1,5 +1,5 @@
 # Schulz S.A. - Sistema de Calibração (MVP)
-Projeto Aplicado I - UniSENAI EAD (ADS). Sistema que importa o relatório do Calypso (MMC Zeiss), higieniza os dados, grava no SQLite e emite o certificado de calibração com o parecer APROVADO/REPROVADO.
+Projeto Aplicado I (AEx) - UniSENAI EAD (ADS/segurança cibernética). Sistema que importa o relatório do Calypso (MMC Zeiss), higieniza os dados, grava no SQLite e emite o certificado de calibração com o parecer APROVADO/REPROVADO.
 
 **Alunos:** Anderson Santos da Silva, Arilene de Fátima de Amorim Pacheco, Izaías Lopes Rocha de Sousa, Marco André Flexa Ramos e Josenaldo Santos.
 **Linguagem:** Python 3 (testado em 3.13; use 3.10 ou superior). **Dependências:** `openpyxl` e `reportlab` (`pip install -r requirements.txt`). O restante é biblioteca padrão (`sqlite3`).
